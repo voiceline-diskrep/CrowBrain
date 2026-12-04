@@ -117,6 +117,120 @@ function computeForceLayout(graph: BranchGraph): Record<string, { x: number; y: 
   return positions
 }
 
+function FourPointStarIcon({ size = 14 }: { size?: number }): ReactElement {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 2C12.9 7.8 16.2 11.1 22 12C16.2 12.9 12.9 16.2 12 22C11.1 16.2 7.8 12.9 2 12C7.8 11.1 11.1 7.8 12 2Z" />
+    </svg>
+  )
+}
+
+function easeInOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t))
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2
+}
+
+function computeSpreadLayout(graph: BranchGraph): Record<string, { x: number; y: number }> {
+  const nodes = graph.nodes
+  const count = nodes.length
+  const positions: Record<string, { x: number; y: number }> = {}
+  if (count === 0) return positions
+
+  // Seed with golden-angle spiral so even disconnected nodes spread evenly without stacking
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5))
+  const baseSpacing = Math.max(150, 120 + count * 10)
+  nodes.forEach((node, idx) => {
+    const r = idx === 0 && count > 1 ? 0 : baseSpacing * Math.sqrt(idx + 0.5) * 0.65
+    const angle = idx * goldenAngle
+    positions[node.id] = {
+      x: Math.cos(angle) * r,
+      y: Math.sin(angle) * r
+    }
+  })
+
+  const iterations = Math.min(110, 45 + count * 4)
+  const repulsion = 26000
+  const minDist = 170
+  const springLength = 240
+  const springK = 0.032
+  const centerPull = 0.006
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const forces: Record<string, { fx: number; fy: number }> = {}
+    for (const n of nodes) {
+      forces[n.id] = { fx: 0, fy: 0 }
+    }
+
+    for (let i = 0; i < count; i++) {
+      for (let j = i + 1; j < count; j++) {
+        const a = nodes[i]
+        const b = nodes[j]
+        const pa = positions[a.id]
+        const pb = positions[b.id]
+        let dx = pb.x - pa.x
+        let dy = pb.y - pa.y
+        if (dx === 0 && dy === 0) {
+          dx = 1
+          dy = 0.5
+        }
+        const distSq = Math.max(dx * dx + dy * dy, 100)
+        const dist = Math.sqrt(distSq)
+        let f = repulsion / distSq
+        if (dist < minDist) {
+          f += (minDist - dist) * 0.45
+        }
+        const fx = (dx / dist) * f
+        const fy = (dy / dist) * f
+        forces[a.id].fx -= fx
+        forces[a.id].fy -= fy
+        forces[b.id].fx += fx
+        forces[b.id].fy += fy
+      }
+    }
+
+    for (const edge of graph.edges) {
+      const pa = positions[edge.source]
+      const pb = positions[edge.target]
+      if (!pa || !pb) continue
+      const dx = pb.x - pa.x
+      const dy = pb.y - pa.y
+      const dist = Math.max(Math.sqrt(dx * dx + dy * dy), 1)
+      const delta = dist - springLength
+      const fx = (dx / dist) * delta * springK
+      const fy = (dy / dist) * delta * springK
+      forces[edge.source].fx += fx
+      forces[edge.source].fy += fy
+      forces[edge.target].fx -= fx
+      forces[edge.target].fy -= fy
+    }
+
+    for (const n of nodes) {
+      const p = positions[n.id]
+      const f = forces[n.id]
+      f.fx -= p.x * centerPull
+      f.fy -= p.y * centerPull
+      p.x += Math.max(-28, Math.min(28, f.fx))
+      p.y += Math.max(-28, Math.min(28, f.fy))
+    }
+  }
+
+  // Re-center around origin
+  let avgX = 0
+  let avgY = 0
+  for (const n of nodes) {
+    avgX += positions[n.id].x
+    avgY += positions[n.id].y
+  }
+  avgX /= count
+  avgY /= count
+  for (const n of nodes) {
+    positions[n.id].x -= avgX
+    positions[n.id].y -= avgY
+  }
+
+  return positions
+}
+
 function slugifyFilename(title: string): string {
   const base = title
     .toLowerCase()
@@ -143,9 +257,15 @@ export function BranchesView({
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [zoom, setZoom] = useState(1)
   const [svgSize, setSvgSize] = useState({ width: 560, height: 520 })
+  const [spreading, setSpreading] = useState(false)
   const svgContainerRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const didDragRef = useRef<boolean>(false)
+  const positionsRef = useRef<Record<string, { x: number; y: number }>>({})
+  const velocitiesRef = useRef<Record<string, { vx: number; vy: number }>>({})
+  const physicsRafRef = useRef<number | null>(null)
+  const spreadRafRef = useRef<number | null>(null)
+  const graphEdgesRef = useRef<BranchGraph['edges']>([])
   const dragRef = useRef<{
     type: 'pan' | 'node'
     nodeId?: string
@@ -153,6 +273,11 @@ export function BranchesView({
     startY: number
     origX: number
     origY: number
+    lastClientX: number
+    lastClientY: number
+    lastTime: number
+    vx: number
+    vy: number
   } | null>(null)
 
   // Active note editor state
@@ -178,15 +303,193 @@ export function BranchesView({
     return Array.from(set).sort()
   }, [notes])
 
+  const stopPhysicsLoop = useCallback(() => {
+    if (physicsRafRef.current !== null) {
+      cancelAnimationFrame(physicsRafRef.current)
+      physicsRafRef.current = null
+    }
+  }, [])
+
+  const stopSpreadAnimation = useCallback(() => {
+    if (spreadRafRef.current !== null) {
+      cancelAnimationFrame(spreadRafRef.current)
+      spreadRafRef.current = null
+    }
+    setSpreading(false)
+  }, [])
+
+  const startPhysicsLoop = useCallback(() => {
+    if (physicsRafRef.current !== null) return
+
+    const step = (): void => {
+      const positions = positionsRef.current
+      const velocities = velocitiesRef.current
+      const ids = Object.keys(positions)
+      const heldId = dragRef.current?.type === 'node' ? dragRef.current.nodeId : undefined
+      let maxSpeed = 0
+
+      // Gentle pair repulsion so gliding nodes never stack directly on top of another node
+      for (let i = 0; i < ids.length; i++) {
+        for (let j = i + 1; j < ids.length; j++) {
+          const idA = ids[i]
+          const idB = ids[j]
+          const pa = positions[idA]
+          const pb = positions[idB]
+          const dx = pb.x - pa.x
+          const dy = pb.y - pa.y
+          const distSq = dx * dx + dy * dy
+          const minSep = 84
+          if (distSq > 0.01 && distSq < minSep * minSep) {
+            const dist = Math.sqrt(distSq)
+            const push = ((minSep - dist) / minSep) * 0.45
+            const nx = (dx / dist) * push
+            const ny = (dy / dist) * push
+            if (idA !== heldId) {
+              const va = velocities[idA] ?? (velocities[idA] = { vx: 0, vy: 0 })
+              va.vx -= nx
+              va.vy -= ny
+            }
+            if (idB !== heldId) {
+              const vb = velocities[idB] ?? (velocities[idB] = { vx: 0, vy: 0 })
+              vb.vx += nx
+              vb.vy += ny
+            }
+          }
+        }
+      }
+
+      // Integrate velocity + smooth momentum damping
+      const damping = 0.9
+      for (const id of ids) {
+        if (id === heldId) continue
+        const v = velocities[id]
+        if (!v) continue
+        const speed = Math.hypot(v.vx, v.vy)
+        if (speed < 0.05) {
+          v.vx = 0
+          v.vy = 0
+          continue
+        }
+        positions[id] = {
+          x: positions[id].x + v.vx,
+          y: positions[id].y + v.vy
+        }
+        v.vx *= damping
+        v.vy *= damping
+        if (speed > maxSpeed) maxSpeed = speed
+      }
+
+      setNodePositions({ ...positions })
+
+      if (maxSpeed >= 0.08 || heldId) {
+        physicsRafRef.current = requestAnimationFrame(step)
+      } else {
+        physicsRafRef.current = null
+      }
+    }
+
+    physicsRafRef.current = requestAnimationFrame(step)
+  }, [])
+
+  useEffect(() => {
+    graphEdgesRef.current = graph.edges
+  }, [graph.edges])
+
+  useEffect(() => {
+    return () => {
+      stopPhysicsLoop()
+      stopSpreadAnimation()
+    }
+  }, [stopPhysicsLoop, stopSpreadAnimation])
+
   const loadGraph = useCallback(async () => {
     try {
+      stopPhysicsLoop()
+      stopSpreadAnimation()
       const data = await window.crowbrain.getGraph(folderFilter || undefined)
       setGraph(data)
-      setNodePositions(computeForceLayout(data))
+      const layout = computeForceLayout(data)
+      positionsRef.current = layout
+      velocitiesRef.current = {}
+      setNodePositions(layout)
     } catch (err) {
       console.error('Failed to load graph:', err)
     }
-  }, [folderFilter])
+  }, [folderFilter, stopPhysicsLoop, stopSpreadAnimation])
+
+  const handleSpreadNodes = (): void => {
+    if (graph.nodes.length === 0) return
+    stopPhysicsLoop()
+    stopSpreadAnimation()
+    velocitiesRef.current = {}
+
+    const targetPositions = computeSpreadLayout(graph)
+    const startPositions: Record<string, { x: number; y: number }> = {}
+    for (const n of graph.nodes) {
+      const cur = positionsRef.current[n.id] ?? { x: 0, y: 0 }
+      startPositions[n.id] = { x: cur.x, y: cur.y }
+    }
+
+    // Compute comfortable fit zoom so spread-out labels are all visible
+    let maxExtentX = 180
+    let maxExtentY = 140
+    for (const n of graph.nodes) {
+      const tp = targetPositions[n.id]
+      maxExtentX = Math.max(maxExtentX, Math.abs(tp.x) + 110)
+      maxExtentY = Math.max(maxExtentY, Math.abs(tp.y) + 70)
+    }
+    const fitZoomX = (svgSize.width * 0.46) / maxExtentX
+    const fitZoomY = (svgSize.height * 0.46) / maxExtentY
+    const targetZoom = Math.max(0.45, Math.min(1.15, Number(Math.min(fitZoomX, fitZoomY).toFixed(2))))
+    const startPan = { ...pan }
+    const startZoom = zoom
+
+    const animMode = document.documentElement.getAttribute('data-animation')
+    const duration = animMode === 'disabled' ? 0 : animMode === 'reduced' ? 220 : 560
+
+    if (duration === 0) {
+      positionsRef.current = targetPositions
+      setNodePositions(targetPositions)
+      setPan({ x: 0, y: 0 })
+      setZoom(targetZoom)
+      return
+    }
+
+    setSpreading(true)
+    const startTime = performance.now()
+
+    const animate = (now: number): void => {
+      const rawT = Math.min(1, (now - startTime) / duration)
+      const eased = easeInOutCubic(rawT)
+      const next: Record<string, { x: number; y: number }> = {}
+
+      for (const n of graph.nodes) {
+        const s = startPositions[n.id]
+        const tg = targetPositions[n.id]
+        next[n.id] = {
+          x: s.x + (tg.x - s.x) * eased,
+          y: s.y + (tg.y - s.y) * eased
+        }
+      }
+
+      positionsRef.current = next
+      setNodePositions(next)
+      setPan({
+        x: startPan.x * (1 - eased),
+        y: startPan.y * (1 - eased)
+      })
+      setZoom(Number((startZoom + (targetZoom - startZoom) * eased).toFixed(3)))
+
+      if (rawT < 1) {
+        spreadRafRef.current = requestAnimationFrame(animate)
+      } else {
+        spreadRafRef.current = null
+        setSpreading(false)
+      }
+    }
+
+    spreadRafRef.current = requestAnimationFrame(animate)
+  }
 
   useEffect(() => {
     void loadGraph()
@@ -283,25 +586,38 @@ export function BranchesView({
 
   const handleSvgMouseDown = (e: MouseEvent<SVGSVGElement>): void => {
     if (e.button !== 0) return
+    stopSpreadAnimation()
     dragRef.current = {
       type: 'pan',
       startX: e.clientX,
       startY: e.clientY,
       origX: pan.x,
-      origY: pan.y
+      origY: pan.y,
+      lastClientX: e.clientX,
+      lastClientY: e.clientY,
+      lastTime: performance.now(),
+      vx: 0,
+      vy: 0
     }
   }
 
   const handleNodeMouseDown = (e: MouseEvent<SVGGElement>, node: PositionedNode): void => {
     e.stopPropagation()
+    stopSpreadAnimation()
     didDragRef.current = false
+    velocitiesRef.current[node.id] = { vx: 0, vy: 0 }
     dragRef.current = {
       type: 'node',
       nodeId: node.id,
       startX: e.clientX,
       startY: e.clientY,
       origX: node.x,
-      origY: node.y
+      origY: node.y,
+      lastClientX: e.clientX,
+      lastClientY: e.clientY,
+      lastTime: performance.now(),
+      vx: 0,
+      vy: 0
     }
   }
 
@@ -317,18 +633,55 @@ export function BranchesView({
       setPan({ x: drag.origX + dx, y: drag.origY + dy })
     } else if (drag.type === 'node' && drag.nodeId) {
       const id = drag.nodeId
-      setNodePositions((prev) => ({
-        ...prev,
-        [id]: {
-          x: drag.origX + dx / zoom,
-          y: drag.origY + dy / zoom
-        }
-      }))
+      const now = performance.now()
+      const stepDx = (e.clientX - drag.lastClientX) / zoom
+      const stepDy = (e.clientY - drag.lastClientY) / zoom
+      const clampedVx = Math.max(-28, Math.min(28, stepDx))
+      const clampedVy = Math.max(-28, Math.min(28, stepDy))
+      drag.vx = drag.vx * 0.55 + clampedVx * 0.45
+      drag.vy = drag.vy * 0.55 + clampedVy * 0.45
+      drag.lastClientX = e.clientX
+      drag.lastClientY = e.clientY
+      drag.lastTime = now
+
+      const nextPos = {
+        x: drag.origX + dx / zoom,
+        y: drag.origY + dy / zoom
+      }
+      positionsRef.current = {
+        ...positionsRef.current,
+        [id]: nextPos
+      }
+
+      // Gently nudge connected neighbors so linked nodes respond organically
+      for (const edge of graphEdgesRef.current) {
+        const neighborId =
+          edge.source === id ? edge.target : edge.target === id ? edge.source : null
+        if (!neighborId) continue
+        const nv = velocitiesRef.current[neighborId] ?? (velocitiesRef.current[neighborId] = { vx: 0, vy: 0 })
+        nv.vx += clampedVx * 0.08
+        nv.vy += clampedVy * 0.08
+      }
+
+      setNodePositions({ ...positionsRef.current })
+      startPhysicsLoop()
     }
   }
 
   const handleSvgMouseUp = (): void => {
+    const drag = dragRef.current
     dragRef.current = null
+    if (drag && drag.type === 'node' && drag.nodeId) {
+      const idleMs = performance.now() - drag.lastTime
+      const releaseScale = idleMs > 90 ? 0.15 : 0.85
+      velocitiesRef.current[drag.nodeId] = {
+        vx: drag.vx * releaseScale,
+        vy: drag.vy * releaseScale
+      }
+      if (Math.hypot(drag.vx * releaseScale, drag.vy * releaseScale) >= 0.08) {
+        startPhysicsLoop()
+      }
+    }
   }
 
   const safeSelectNotePath = (nextPath: string | null): void => {
@@ -513,6 +866,20 @@ export function BranchesView({
           >
             {/* Graph Controls */}
             <div className="absolute top-3 right-3 z-10 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleSpreadNodes}
+                disabled={graph.nodes.length === 0}
+                title="Spread nodes"
+                className="p-1.5 rounded cb-transition cursor-pointer disabled:opacity-40"
+                style={{
+                  backgroundColor: spreading ? 'var(--cb-accent)' : 'var(--cb-surface)',
+                  border: '1px solid var(--cb-border)',
+                  color: spreading ? 'var(--cb-accent-text)' : 'var(--cb-text)'
+                }}
+              >
+                <FourPointStarIcon size={14} />
+              </button>
               <button
                 type="button"
                 onClick={() => setZoom((z) => Math.min(3, Number((z + 0.2).toFixed(2))))}

@@ -72,7 +72,7 @@ export function App(): ReactElement {
   const [selectedNotePath, setSelectedNotePath] = useState<string | null>(null)
   const [mcpRunning, setMcpRunning] = useState<boolean>(false)
   const [mcpPort, setMcpPort] = useState<number>(3345)
-  const [appVersion, setAppVersion] = useState<string>('0.6.1')
+  const [appVersion, setAppVersion] = useState<string>('0.7.0')
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ connected: false, state: 'idle' })
   const [gitSyncStatus, setGitSyncStatus] = useState<GitSyncStatus>({
     configured: false,
