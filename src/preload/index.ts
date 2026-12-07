@@ -6,6 +6,7 @@ import {
   type BranchGraph,
   type GitSyncStatus,
   type MessageBackup,
+  type ProjectActionResult,
   type RulesData,
   type SyncStatus,
   type UpdateCheckResult,
@@ -60,6 +61,13 @@ export interface CrowBrainApi {
   renameProject: (projectId: string, newName: string) => Promise<AppSettings>
   deleteProject: (projectId: string) => Promise<AppSettings>
   togglePinProject: (projectId: string) => Promise<AppSettings>
+  exportProject: (projectId?: string) => Promise<ProjectActionResult>
+  importProject: () => Promise<ProjectActionResult>
+  moveProject: (projectId: string) => Promise<ProjectActionResult>
+  updateProjectFromSource: (
+    projectId: string,
+    sourceMode: 'folder' | 'file'
+  ) => Promise<ProjectActionResult>
   getRecentActivity: () => Promise<AgentActivityEvent[]>
   onActivity: (cb: (event: AgentActivityEvent) => void) => () => void
   getVersion: () => Promise<string>
@@ -105,6 +113,11 @@ const crowbrainApi: CrowBrainApi = {
   deleteProject: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_DELETE, projectId),
   togglePinProject: (projectId) =>
     ipcRenderer.invoke(IPC_CHANNELS.PROJECT_TOGGLE_PIN, projectId),
+  exportProject: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_EXPORT, projectId),
+  importProject: () => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_IMPORT),
+  moveProject: (projectId) => ipcRenderer.invoke(IPC_CHANNELS.PROJECT_MOVE, projectId),
+  updateProjectFromSource: (projectId, sourceMode) =>
+    ipcRenderer.invoke(IPC_CHANNELS.PROJECT_UPDATE_FROM_SOURCE, projectId, sourceMode),
   getRecentActivity: () => ipcRenderer.invoke(IPC_CHANNELS.ACTIVITY_GET_RECENT),
   onActivity: (cb) => {
     const listener = (_event: IpcRendererEvent, payload: AgentActivityEvent): void => {

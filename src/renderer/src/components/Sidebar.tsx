@@ -5,8 +5,10 @@ import {
   ChevronRight,
   ClipboardList,
   Database,
+  Download,
   FileText,
   Folder,
+  FolderInput,
   FolderKanban,
   GitBranch,
   Map as MapIcon,
@@ -15,9 +17,11 @@ import {
   Pin,
   Plug,
   Plus,
+  RefreshCw,
   ScrollText,
   Settings,
   Trash2,
+  Upload,
   X
 } from 'lucide-react'
 import type { ProjectEntry, VaultNote } from '@shared/types'
@@ -34,6 +38,10 @@ interface SidebarProps {
   onRenameProject: (projectId: string, newName: string) => void
   onDeleteProject: (projectId: string) => void
   onTogglePinProject: (projectId: string) => void
+  onExportProject: (projectId: string) => void
+  onImportProject: () => void
+  onMoveProject: (projectId: string) => void
+  onUpdateProject: (projectId: string) => void
   notes: VaultNote[]
   selectedNotePath: string | null
   onSelectNote: (note: VaultNote) => void
@@ -61,6 +69,10 @@ export function Sidebar({
   onRenameProject,
   onDeleteProject,
   onTogglePinProject,
+  onExportProject,
+  onImportProject,
+  onMoveProject,
+  onUpdateProject,
   notes,
   selectedNotePath,
   onSelectNote,
@@ -187,15 +199,35 @@ export function Sidebar({
           style={{ color: 'var(--cb-text-muted)' }}
         >
           <span>Projects</span>
-          <button
-            type="button"
-            onClick={() => setCreatingProject((prev) => !prev)}
-            title="New Project"
-            className="p-0.5 rounded cb-transition cursor-pointer hover:opacity-80"
-            style={{ color: 'var(--cb-text-muted)' }}
-          >
-            {creatingProject ? <X size={12} /> : <Plus size={12} />}
-          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => onExportProject(activeProjectId)}
+              title="Export active project to drive (.crowbrain)"
+              className="p-0.5 rounded cb-transition cursor-pointer hover:opacity-80"
+              style={{ color: 'var(--cb-text-muted)' }}
+            >
+              <Download size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={onImportProject}
+              title="Import project bundle (.crowbrain)"
+              className="p-0.5 rounded cb-transition cursor-pointer hover:opacity-80"
+              style={{ color: 'var(--cb-text-muted)' }}
+            >
+              <Upload size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingProject((prev) => !prev)}
+              title="New Project"
+              className="p-0.5 rounded cb-transition cursor-pointer hover:opacity-80"
+              style={{ color: 'var(--cb-text-muted)' }}
+            >
+              {creatingProject ? <X size={12} /> : <Plus size={12} />}
+            </button>
+          </div>
         </div>
 
         {creatingProject && (
@@ -323,12 +355,52 @@ export function Sidebar({
                   {isMenuOpen && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute right-1 top-full mt-1 w-36 rounded-md py-1 shadow-lg z-30 cb-modal-enter"
+                      className="absolute right-1 top-full mt-1 w-40 rounded-md py-1 shadow-lg z-30 cb-modal-enter"
                       style={{
                         backgroundColor: 'var(--cb-surface)',
                         border: '1px solid var(--cb-border)'
                       }}
                     >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onMoveProject(project.id)
+                          setOpenMenuProjectId(null)
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left cursor-pointer hover:opacity-80"
+                        style={{ color: 'var(--cb-text)' }}
+                      >
+                        <FolderInput size={12} />
+                        <span>Move project</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateProject(project.id)
+                          setOpenMenuProjectId(null)
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left cursor-pointer hover:opacity-80"
+                        style={{ color: 'var(--cb-text)' }}
+                      >
+                        <RefreshCw size={12} />
+                        <span>Update project</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onExportProject(project.id)
+                          setOpenMenuProjectId(null)
+                        }}
+                        className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left cursor-pointer hover:opacity-80"
+                        style={{ color: 'var(--cb-text)' }}
+                      >
+                        <Download size={12} />
+                        <span>Export bundle</span>
+                      </button>
+                      <div
+                        className="my-1"
+                        style={{ borderTop: '1px solid var(--cb-border)' }}
+                      />
                       <button
                         type="button"
                         onClick={() => {

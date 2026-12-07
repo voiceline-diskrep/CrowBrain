@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
-import { Download, ExternalLink, X } from 'lucide-react'
+import { Download, ExternalLink, Folder, FileArchive, X } from 'lucide-react'
 import type {
   AppSettings,
   CustomThemeTokens,
@@ -81,6 +81,8 @@ export function App(): ReactElement {
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null)
   const [backupsRevision, setBackupsRevision] = useState<number>(0)
   const [logsRevision, setLogsRevision] = useState<number>(0)
+  const [projectNotice, setProjectNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
+  const [updatingProjectId, setUpdatingProjectId] = useState<string | null>(null)
   const activeProjectIdRef = useRef<string>(settings.activeProjectId)
 
   useEffect(() => {
@@ -260,6 +262,110 @@ export function App(): ReactElement {
     }
   }
 
+  const handleExportProject = async (projectId: string): Promise<void> => {
+    try {
+      const res = await window.crowbrain.exportProject(projectId)
+      if (res.canceled) return
+      if (res.error) {
+        setProjectNotice({ kind: 'error', text: res.error })
+        return
+      }
+      setProjectNotice({
+        kind: 'info',
+        text: `Exported "${res.projectName ?? 'Project'}" (${res.fileCount ?? 0} files) to ${res.filePath}`
+      })
+    } catch (err) {
+      setProjectNotice({
+        kind: 'error',
+        text: `Failed to export project: ${err instanceof Error ? err.message : String(err)}`
+      })
+    }
+  }
+
+  const handleImportProject = async (): Promise<void> => {
+    try {
+      const res = await window.crowbrain.importProject()
+      if (res.canceled) return
+      if (res.error) {
+        setProjectNotice({ kind: 'error', text: res.error })
+        return
+      }
+      if (res.settings) {
+        setSettings(res.settings)
+      }
+      setSelectedNotePath(null)
+      await Promise.all([refreshNotes(), refreshStatus()])
+      setBackupsRevision((prev) => prev + 1)
+      setLogsRevision((prev) => prev + 1)
+      setProjectNotice({
+        kind: 'info',
+        text: `Imported "${res.projectName ?? 'Project'}" (${res.fileCount ?? 0} files) to ${res.filePath}`
+      })
+    } catch (err) {
+      setProjectNotice({
+        kind: 'error',
+        text: `Failed to import project: ${err instanceof Error ? err.message : String(err)}`
+      })
+    }
+  }
+
+  const handleMoveProject = async (projectId: string): Promise<void> => {
+    try {
+      const res = await window.crowbrain.moveProject(projectId)
+      if (res.canceled) return
+      if (res.error) {
+        setProjectNotice({ kind: 'error', text: res.error })
+        return
+      }
+      if (res.settings) {
+        setSettings(res.settings)
+      }
+      await Promise.all([refreshNotes(), refreshStatus()])
+      setProjectNotice({
+        kind: 'info',
+        text: `Moved "${res.projectName ?? 'Project'}" to ${res.filePath}`
+      })
+    } catch (err) {
+      setProjectNotice({
+        kind: 'error',
+        text: `Failed to move project: ${err instanceof Error ? err.message : String(err)}`
+      })
+    }
+  }
+
+  const handleUpdateProjectFromSource = async (
+    projectId: string,
+    sourceMode: 'folder' | 'file'
+  ): Promise<void> => {
+    setUpdatingProjectId(null)
+    try {
+      const res = await window.crowbrain.updateProjectFromSource(projectId, sourceMode)
+      if (res.canceled) return
+      if (res.error) {
+        setProjectNotice({ kind: 'error', text: res.error })
+        return
+      }
+      if (res.settings) {
+        setSettings(res.settings)
+      }
+      await Promise.all([refreshNotes(), refreshStatus()])
+      setBackupsRevision((prev) => prev + 1)
+      setLogsRevision((prev) => prev + 1)
+      const s = res.mergeSummary
+      setProjectNotice({
+        kind: 'info',
+        text: s
+          ? `Updated "${res.projectName ?? 'Project'}": ${s.addedFiles} added, ${s.updatedFiles} updated, ${s.mergedJsonlFiles} log/backup files merged.`
+          : `Updated "${res.projectName ?? 'Project'}".`
+      })
+    } catch (err) {
+      setProjectNotice({
+        kind: 'error',
+        text: `Failed to update project: ${err instanceof Error ? err.message : String(err)}`
+      })
+    }
+  }
+
   const handleSelectGitSyncRoot = async (): Promise<void> => {
     try {
       const selected = await window.crowbrain.selectGitSyncRoot()
@@ -304,6 +410,10 @@ export function App(): ReactElement {
         onRenameProject={(id, name) => void handleRenameProject(id, name)}
         onDeleteProject={(id) => void handleDeleteProject(id)}
         onTogglePinProject={(id) => void handleTogglePinProject(id)}
+        onExportProject={(id) => void handleExportProject(id)}
+        onImportProject={() => void handleImportProject()}
+        onMoveProject={(id) => void handleMoveProject(id)}
+        onUpdateProject={(id) => setUpdatingProjectId(id)}
         notes={notes}
         selectedNotePath={selectedNotePath}
         onSelectNote={handleSelectNoteFromSidebar}
@@ -312,6 +422,25 @@ export function App(): ReactElement {
       />
 
       <main className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        {projectNotice && (
+          <div
+            className="px-4 py-2 flex items-center justify-between gap-3 text-xs shrink-0"
+            style={{
+              backgroundColor: 'var(--cb-surface-alt)',
+              borderBottom: '1px solid var(--cb-border)',
+              color: projectNotice.kind === 'error' ? '#ef4444' : 'var(--cb-text)'
+            }}
+          >
+            <span className="truncate">{projectNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setProjectNotice(null)}
+              className="p-0.5 rounded opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
         {availableUpdate && (
           <div
             className="px-4 py-2 flex items-center justify-between gap-3 text-xs shrink-0"
@@ -404,6 +533,80 @@ export function App(): ReactElement {
           )}
         </div>
       </main>
+
+      {updatingProjectId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setUpdatingProjectId(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-lg p-4 shadow-xl space-y-3 cb-modal-enter"
+            style={{
+              backgroundColor: 'var(--cb-surface)',
+              border: '1px solid var(--cb-border)',
+              color: 'var(--cb-text)'
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">
+                Update &ldquo;
+                {settings.projects.find((p) => p.id === updatingProjectId)?.name ?? 'Project'}
+                &rdquo;
+              </h3>
+              <button
+                type="button"
+                onClick={() => setUpdatingProjectId(null)}
+                className="p-1 rounded opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--cb-text-muted)' }}>
+              Smart-merges logs, message backups, branches, and newer notes from your external drive
+              or exported bundle without losing local entries.
+            </p>
+            <div className="grid grid-cols-1 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleUpdateProjectFromSource(updatingProjectId, 'folder')}
+                className="flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs font-medium text-left cursor-pointer cb-transition hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--cb-surface-alt)',
+                  border: '1px solid var(--cb-border)',
+                  color: 'var(--cb-text)'
+                }}
+              >
+                <Folder size={15} className="shrink-0" />
+                <div>
+                  <div>Select Folder on External Drive / SSD</div>
+                  <div className="text-[11px]" style={{ color: 'var(--cb-text-muted)' }}>
+                    Merge directly from a project vault folder
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleUpdateProjectFromSource(updatingProjectId, 'file')}
+                className="flex items-center gap-2.5 px-3 py-2.5 rounded-md text-xs font-medium text-left cursor-pointer cb-transition hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--cb-surface-alt)',
+                  border: '1px solid var(--cb-border)',
+                  color: 'var(--cb-text)'
+                }}
+              >
+                <FileArchive size={15} className="shrink-0" />
+                <div>
+                  <div>Select .crowbrain Bundle File</div>
+                  <div className="text-[11px]" style={{ color: 'var(--cb-text-muted)' }}>
+                    Merge from an exported project file
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

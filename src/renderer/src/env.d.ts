@@ -26,6 +26,7 @@ import type {
   BranchGraph,
   GitSyncStatus,
   MessageBackup,
+  ProjectActionResult,
   RulesData,
   SyncStatus,
   UpdateCheckResult,
@@ -74,6 +75,13 @@ export interface CrowBrainAPI {
   renameProject(projectId: string, newName: string): Promise<AppSettings>
   deleteProject(projectId: string): Promise<AppSettings>
   togglePinProject(projectId: string): Promise<AppSettings>
+  exportProject(projectId?: string): Promise<ProjectActionResult>
+  importProject(): Promise<ProjectActionResult>
+  moveProject(projectId: string): Promise<ProjectActionResult>
+  updateProjectFromSource(
+    projectId: string,
+    sourceMode: 'folder' | 'file'
+  ): Promise<ProjectActionResult>
   getRecentActivity(): Promise<AgentActivityEvent[]>
   onActivity(cb: (event: AgentActivityEvent) => void): () => void
   getVersion(): Promise<string>

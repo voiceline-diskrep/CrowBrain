@@ -167,6 +167,22 @@ export interface AgentActivityEvent {
   project?: string
 }
 
+export interface ProjectActionResult {
+  canceled: boolean
+  settings?: AppSettings
+  filePath?: string
+  fileCount?: number
+  projectName?: string
+  mergeSummary?: {
+    addedFiles: number
+    updatedFiles: number
+    mergedJsonlFiles: number
+    skippedFiles: number
+    totalProcessed: number
+  }
+  error?: string
+}
+
 export const IPC_CHANNELS = {
   // Vault operations
   VAULT_GET_NOTES: 'vault:get-notes',
@@ -196,6 +212,10 @@ export const IPC_CHANNELS = {
   PROJECT_RENAME: 'project:rename',
   PROJECT_DELETE: 'project:delete',
   PROJECT_TOGGLE_PIN: 'project:toggle-pin',
+  PROJECT_EXPORT: 'project:export',
+  PROJECT_IMPORT: 'project:import',
+  PROJECT_MOVE: 'project:move',
+  PROJECT_UPDATE_FROM_SOURCE: 'project:update-from-source',
 
   // Agent activity
   ACTIVITY_GET_RECENT: 'activity:get-recent',

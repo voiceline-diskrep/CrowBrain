@@ -7,12 +7,21 @@ import {
   type AppSettings,
   type GitSyncStatus,
   type MessageBackup,
+  type ProjectActionResult,
   type SyncStatus,
   type VaultChangeEvent,
   type WorkLogEntry
 } from '@shared/types'
 import { SettingsManager } from './settings'
 import { ProjectPool } from './vault/ProjectPool'
+import {
+  CROWBRAIN_BUNDLE_EXTENSION,
+  exportProjectBundle,
+  importProjectBundle,
+  moveProjectDirectory,
+  readProjectBundle,
+  smartMergeProjectFromSource
+} from './vault/ProjectTransfer'
 import { CrowBrainMcpServer } from './mcp/McpServer'
 import { SyncManager } from './sync/SyncManager'
 import { GitSyncManager } from './sync/GitSyncManager'
@@ -299,6 +308,213 @@ function registerIpcHandlers(): void {
     await syncProjectPool()
     return updated
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROJECT_EXPORT,
+    async (_event, projectId?: string): Promise<ProjectActionResult> => {
+      const current = settingsManager.getSettings()
+      const target =
+        (projectId ? current.projects.find((p) => p.id === projectId) : undefined) ??
+        current.projects.find((p) => p.id === current.activeProjectId) ??
+        current.projects[0]
+      if (!target) {
+        return { canceled: true, error: 'Project not found' }
+      }
+
+      const safeSlug =
+        target.slug?.trim() ||
+        target.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') ||
+        'crowbrain-project'
+
+      const result = await dialog.showSaveDialog({
+        title: `Export "${target.name}" to Drive or Folder`,
+        defaultPath: `${safeSlug}.${CROWBRAIN_BUNDLE_EXTENSION}`,
+        filters: [
+          {
+            name: 'CrowBrain Project Bundle',
+            extensions: [CROWBRAIN_BUNDLE_EXTENSION]
+          }
+        ]
+      })
+
+      if (result.canceled || !result.filePath) {
+        return { canceled: true }
+      }
+
+      const exported = exportProjectBundle(target, result.filePath)
+      return {
+        canceled: false,
+        filePath: exported.filePath,
+        fileCount: exported.fileCount,
+        projectName: target.name
+      }
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.PROJECT_IMPORT, async (): Promise<ProjectActionResult> => {
+    const result = await dialog.showOpenDialog({
+      title: 'Import CrowBrain Project Bundle',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'CrowBrain Project Bundle',
+          extensions: [CROWBRAIN_BUNDLE_EXTENSION]
+        }
+      ]
+    })
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return { canceled: true }
+    }
+
+    const bundlePath = result.filePaths[0]
+    const bundle = readProjectBundle(bundlePath)
+    const current = settingsManager.getSettings()
+    const baseName = bundle.project.name?.trim() || 'Imported Project'
+    const slug =
+      bundle.project.slug?.trim() ||
+      baseName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') ||
+      `project-${Date.now()}`
+    const baseParent =
+      current.gitSync.syncRootPath || join(app.getPath('documents'), 'CrowBrainProjects')
+    let targetPath = join(baseParent, slug)
+    if (existsSync(targetPath)) {
+      targetPath = join(baseParent, `${slug}-${Date.now()}`)
+    }
+
+    const imported = importProjectBundle(bundlePath, targetPath)
+    const now = Date.now()
+    const id = `proj-${now}`
+    const updated = settingsManager.updateSettings({
+      vaultPath: imported.vaultPath,
+      activeProjectId: id,
+      projects: [
+        ...current.projects,
+        {
+          id,
+          name: baseName,
+          slug,
+          vaultPath: imported.vaultPath,
+          createdAt: bundle.project.createdAt || now,
+          updatedAt: now
+        }
+      ]
+    })
+    await syncProjectPool()
+    return {
+      canceled: false,
+      settings: updated,
+      filePath: imported.vaultPath,
+      fileCount: imported.fileCount,
+      projectName: baseName
+    }
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROJECT_MOVE,
+    async (_event, projectId: string): Promise<ProjectActionResult> => {
+      const current = settingsManager.getSettings()
+      const target = current.projects.find((p) => p.id === projectId)
+      if (!target) {
+        return { canceled: true, error: 'Project not found' }
+      }
+
+      const result = await dialog.showOpenDialog({
+        title: `Move "${target.name}" to New Folder / Drive`,
+        defaultPath: target.vaultPath,
+        properties: ['openDirectory', 'createDirectory']
+      })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true }
+      }
+
+      const destinationPath = result.filePaths[0]
+      moveProjectDirectory(target.vaultPath, destinationPath)
+
+      const now = Date.now()
+      const projects = current.projects.map((p) =>
+        p.id === projectId ? { ...p, vaultPath: destinationPath, updatedAt: now } : p
+      )
+      const updated = settingsManager.updateSettings({
+        projects,
+        ...(current.activeProjectId === projectId ? { vaultPath: destinationPath } : {})
+      })
+      await syncProjectPool()
+
+      return {
+        canceled: false,
+        settings: updated,
+        filePath: destinationPath,
+        projectName: target.name
+      }
+    }
+  )
+
+  ipcMain.handle(
+    IPC_CHANNELS.PROJECT_UPDATE_FROM_SOURCE,
+    async (_event, projectId: string, sourceMode: 'folder' | 'file'): Promise<ProjectActionResult> => {
+      const current = settingsManager.getSettings()
+      const target = current.projects.find((p) => p.id === projectId)
+      if (!target) {
+        return { canceled: true, error: 'Project not found' }
+      }
+
+      const result =
+        sourceMode === 'file'
+          ? await dialog.showOpenDialog({
+              title: `Update "${target.name}" from .crowbrain Bundle`,
+              properties: ['openFile'],
+              filters: [
+                {
+                  name: 'CrowBrain Project Bundle',
+                  extensions: [CROWBRAIN_BUNDLE_EXTENSION]
+                }
+              ]
+            })
+          : await dialog.showOpenDialog({
+              title: `Update "${target.name}" from External Folder`,
+              properties: ['openDirectory']
+            })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true }
+      }
+
+      const sourcePath = result.filePaths[0]
+      const mergeSummary = smartMergeProjectFromSource(target.vaultPath, sourcePath)
+      const now = Date.now()
+      const projects = current.projects.map((p) =>
+        p.id === projectId ? { ...p, updatedAt: now } : p
+      )
+      const updated = settingsManager.updateSettings({ projects })
+      await syncProjectPool()
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const kinds: VaultChangeEvent['kind'][] = ['notes', 'backups', 'logs', 'rules', 'system-map']
+        for (const kind of kinds) {
+          mainWindow.webContents.send(IPC_CHANNELS.VAULT_ON_CHANGE, {
+            projectId,
+            kind
+          } satisfies VaultChangeEvent)
+        }
+      }
+
+      return {
+        canceled: false,
+        settings: updated,
+        filePath: sourcePath,
+        projectName: target.name,
+        mergeSummary
+      }
+    }
+  )
 
   ipcMain.handle(
     IPC_CHANNELS.BACKUP_GET_MESSAGES,
