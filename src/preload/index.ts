@@ -10,6 +10,7 @@ import {
   type RulesData,
   type SyncStatus,
   type UpdateCheckResult,
+  type UpdateDownloadProgress,
   type VaultChangeEvent,
   type VaultNote,
   type WorkLogEntry
@@ -72,6 +73,11 @@ export interface CrowBrainApi {
   onActivity: (cb: (event: AgentActivityEvent) => void) => () => void
   getVersion: () => Promise<string>
   checkUpdates: () => Promise<UpdateCheckResult>
+  downloadUpdate: (
+    downloadUrl: string,
+    assetName?: string
+  ) => Promise<{ ok: boolean; filePath?: string; error?: string }>
+  installUpdate: (filePath: string) => Promise<{ ok: boolean; error?: string }>
   getStatus: () => Promise<{ mcpRunning: boolean; mcpPort: number; vaultPath: string }>
   getSyncStatus: () => Promise<SyncStatus>
   connectGoogleDrive: (clientId: string, clientSecret?: string) => Promise<SyncStatus>
@@ -84,6 +90,7 @@ export interface CrowBrainApi {
   onGitSyncStatus: (cb: (status: GitSyncStatus) => void) => () => void
   onVaultChange: (cb: (event: VaultChangeEvent) => void) => () => void
   onUpdateAvailable: (cb: (result: UpdateCheckResult) => void) => () => void
+  onUpdateProgress: (cb: (progress: UpdateDownloadProgress) => void) => () => void
 }
 
 const crowbrainApi: CrowBrainApi = {
@@ -130,6 +137,9 @@ const crowbrainApi: CrowBrainApi = {
   },
   getVersion: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_VERSION),
   checkUpdates: () => ipcRenderer.invoke(IPC_CHANNELS.APP_CHECK_UPDATES),
+  downloadUpdate: (downloadUrl, assetName) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_DOWNLOAD_UPDATE, downloadUrl, assetName),
+  installUpdate: (filePath) => ipcRenderer.invoke(IPC_CHANNELS.APP_INSTALL_UPDATE, filePath),
   getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_STATUS),
   getSyncStatus: () => ipcRenderer.invoke(IPC_CHANNELS.SYNC_GET_STATUS),
   connectGoogleDrive: (clientId, clientSecret) =>
@@ -173,6 +183,15 @@ const crowbrainApi: CrowBrainApi = {
     ipcRenderer.on(IPC_CHANNELS.APP_ON_UPDATE, listener)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.APP_ON_UPDATE, listener)
+    }
+  },
+  onUpdateProgress: (cb) => {
+    const listener = (_event: IpcRendererEvent, payload: UpdateDownloadProgress): void => {
+      cb(payload)
+    }
+    ipcRenderer.on(IPC_CHANNELS.APP_ON_UPDATE_PROGRESS, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC_CHANNELS.APP_ON_UPDATE_PROGRESS, listener)
     }
   }
 }

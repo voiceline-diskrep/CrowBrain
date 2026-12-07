@@ -8,7 +8,8 @@ import type {
   GitSyncStatus,
   SyncStatus,
   ThemeMode,
-  UpdateCheckResult
+  UpdateCheckResult,
+  UpdateDownloadProgress
 } from '@shared/types'
 import { formatTimestamp } from './types'
 
@@ -17,9 +18,12 @@ interface SettingsViewProps {
   appVersion: string
   syncStatus: SyncStatus
   gitSyncStatus: GitSyncStatus
+  updateProgress: UpdateDownloadProgress | null
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>
   onSelectVaultDirectory: () => Promise<void>
   onSelectGitSyncRoot: () => Promise<void>
+  onDownloadUpdate: (update: UpdateCheckResult) => Promise<void>
+  onInstallUpdate: (filePath: string) => Promise<void>
 }
 
 const CUSTOM_TOKEN_FIELDS: Array<{ key: keyof CustomThemeTokens; label: string }> = [
@@ -48,9 +52,12 @@ export function SettingsView({
   appVersion,
   syncStatus,
   gitSyncStatus,
+  updateProgress,
   onUpdateSettings,
   onSelectVaultDirectory,
-  onSelectGitSyncRoot
+  onSelectGitSyncRoot,
+  onDownloadUpdate,
+  onInstallUpdate
 }: SettingsViewProps): ReactElement {
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
@@ -764,7 +771,7 @@ export function SettingsView({
                 <div style={{ color: '#ef4444' }}>{updateResult.error}</div>
               ) : updateResult.hasUpdate ? (
                 <>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5 font-medium">
                       <Download size={13} style={{ color: 'var(--cb-accent)' }} />
                       <span>
@@ -772,19 +779,71 @@ export function SettingsView({
                         {updateResult.currentVersion})
                       </span>
                     </div>
-                    {updateResult.releaseUrl && (
-                      <a
-                        href={updateResult.releaseUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-medium"
-                        style={{ color: 'var(--cb-accent)' }}
-                      >
-                        <span>Open Release</span>
-                        <ExternalLink size={12} />
-                      </a>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {updateProgress?.status === 'ready' && updateProgress.filePath ? (
+                        <button
+                          type="button"
+                          onClick={() => void onInstallUpdate(updateProgress.filePath!)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--cb-accent)',
+                            color: 'var(--cb-accent-text)'
+                          }}
+                        >
+                          <Download size={12} />
+                          <span>Install & Restart</span>
+                        </button>
+                      ) : updateProgress?.status === 'downloading' ? (
+                        <span className="text-xs font-mono" style={{ color: 'var(--cb-accent)' }}>
+                          Downloading {updateProgress.percent}%
+                        </span>
+                      ) : updateResult.downloadUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => void onDownloadUpdate(updateResult)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--cb-accent)',
+                            color: 'var(--cb-accent-text)'
+                          }}
+                        >
+                          <Download size={12} />
+                          <span>Download Update</span>
+                        </button>
+                      ) : null}
+                      {updateResult.releaseUrl && (
+                        <a
+                          href={updateResult.releaseUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium"
+                          style={{ color: 'var(--cb-text-muted)' }}
+                        >
+                          <span>Release Notes</span>
+                          <ExternalLink size={12} />
+                        </a>
+                      )}
+                    </div>
                   </div>
+                  {updateProgress?.status === 'downloading' && (
+                    <div
+                      className="w-full h-1.5 rounded overflow-hidden"
+                      style={{ backgroundColor: 'var(--cb-border)' }}
+                    >
+                      <div
+                        className="h-full transition-all"
+                        style={{
+                          width: `${updateProgress.percent}%`,
+                          backgroundColor: 'var(--cb-accent)'
+                        }}
+                      />
+                    </div>
+                  )}
+                  {updateProgress?.status === 'error' && (
+                    <div style={{ color: '#ef4444' }}>
+                      Download failed: {updateProgress.error ?? 'Unknown error'}
+                    </div>
+                  )}
                   {updateResult.releaseNotes && (
                     <pre
                       className="p-2 rounded text-[11px] font-mono whitespace-pre-wrap max-h-40 overflow-y-auto"

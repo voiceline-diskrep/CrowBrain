@@ -155,6 +155,18 @@ export interface UpdateCheckResult {
   releaseUrl: string
   releaseNotes: string
   publishedAt: string
+  downloadUrl?: string
+  assetName?: string
+  assetSize?: number
+  error?: string
+}
+
+export interface UpdateDownloadProgress {
+  status: 'downloading' | 'ready' | 'error'
+  percent: number
+  downloadedBytes: number
+  totalBytes: number
+  filePath?: string
   error?: string
 }
 
@@ -224,8 +236,11 @@ export const IPC_CHANNELS = {
   // System and updates
   APP_GET_VERSION: 'app:get-version',
   APP_CHECK_UPDATES: 'app:check-updates',
+  APP_DOWNLOAD_UPDATE: 'app:download-update',
+  APP_INSTALL_UPDATE: 'app:install-update',
   APP_GET_STATUS: 'app:get-status',
   APP_ON_UPDATE: 'app:on-update',
+  APP_ON_UPDATE_PROGRESS: 'app:on-update-progress',
 
   // Cloud sync
   SYNC_GET_STATUS: 'sync:get-status',

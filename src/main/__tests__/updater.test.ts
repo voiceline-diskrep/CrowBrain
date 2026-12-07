@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isNewerVersion } from '../updater'
+import { isNewerVersion, selectPlatformAsset } from '../updater'
 
 describe('isNewerVersion', () => {
   it('detects patch version increments', () => {
@@ -37,5 +37,43 @@ describe('isNewerVersion', () => {
     expect(isNewerVersion('1.0.0', '1.0.0-alpha')).toBe(false)
     expect(isNewerVersion('invalid', '0.1.0')).toBe(false)
     expect(isNewerVersion('0.1.0', 'invalid')).toBe(false)
+  })
+})
+
+describe('selectPlatformAsset', () => {
+  it('selects the Windows exe installer and ignores blockmaps', () => {
+    const asset = selectPlatformAsset(
+      [
+        {
+          name: 'CrowBrain-Setup-0.8.0.exe.blockmap',
+          browser_download_url: 'https://github.com/example/CrowBrain-Setup-0.8.0.exe.blockmap',
+          size: 1000
+        },
+        {
+          name: 'CrowBrain-Setup-0.8.0.exe',
+          browser_download_url: 'https://github.com/example/CrowBrain-Setup-0.8.0.exe',
+          size: 100000000
+        }
+      ],
+      'win32'
+    )
+    expect(asset).toEqual({
+      assetName: 'CrowBrain-Setup-0.8.0.exe',
+      downloadUrl: 'https://github.com/example/CrowBrain-Setup-0.8.0.exe',
+      assetSize: 100000000
+    })
+  })
+
+  it('rejects non-HTTPS download URLs', () => {
+    const asset = selectPlatformAsset(
+      [
+        {
+          name: 'CrowBrain-Setup-0.8.0.exe',
+          browser_download_url: 'http://insecure.example/CrowBrain-Setup-0.8.0.exe'
+        }
+      ],
+      'win32'
+    )
+    expect(asset).toBeNull()
   })
 })

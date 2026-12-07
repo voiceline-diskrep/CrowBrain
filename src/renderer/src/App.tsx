@@ -7,6 +7,7 @@ import type {
   GitSyncStatus,
   SyncStatus,
   UpdateCheckResult,
+  UpdateDownloadProgress,
   VaultNote
 } from '@shared/types'
 import { BackupsView } from './components/BackupsView'
@@ -72,13 +73,14 @@ export function App(): ReactElement {
   const [selectedNotePath, setSelectedNotePath] = useState<string | null>(null)
   const [mcpRunning, setMcpRunning] = useState<boolean>(false)
   const [mcpPort, setMcpPort] = useState<number>(3345)
-  const [appVersion, setAppVersion] = useState<string>('0.7.0')
+  const [appVersion, setAppVersion] = useState<string>('0.8.0')
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ connected: false, state: 'idle' })
   const [gitSyncStatus, setGitSyncStatus] = useState<GitSyncStatus>({
     configured: false,
     state: 'idle'
   })
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null)
+  const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null)
   const [backupsRevision, setBackupsRevision] = useState<number>(0)
   const [logsRevision, setLogsRevision] = useState<number>(0)
   const [projectNotice, setProjectNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null)
@@ -158,12 +160,16 @@ export function App(): ReactElement {
         setAvailableUpdate(result)
       }
     })
+    const unsubscribeUpdateProgress = window.crowbrain.onUpdateProgress((progress) => {
+      setUpdateProgress(progress)
+    })
     return () => {
       mounted = false
       unsubscribeSync()
       unsubscribeGitSync()
       unsubscribeVaultChange()
       unsubscribeUpdate()
+      unsubscribeUpdateProgress()
     }
   }, [refreshNotes, refreshStatus])
 
@@ -241,6 +247,47 @@ export function App(): ReactElement {
       console.error('Failed to rename project:', err)
     }
   }
+
+  const handleDownloadUpdate = useCallback(async (update: UpdateCheckResult): Promise<void> => {
+    if (!update.downloadUrl) return
+    setUpdateProgress({
+      status: 'downloading',
+      percent: 0,
+      downloadedBytes: 0,
+      totalBytes: update.assetSize ?? 0
+    })
+    const res = await window.crowbrain.downloadUpdate(update.downloadUrl, update.assetName)
+    if (!res.ok) {
+      setUpdateProgress({
+        status: 'error',
+        percent: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        error: res.error ?? 'Failed to download update.'
+      })
+    } else if (res.filePath) {
+      setUpdateProgress({
+        status: 'ready',
+        percent: 100,
+        downloadedBytes: update.assetSize ?? 0,
+        totalBytes: update.assetSize ?? 0,
+        filePath: res.filePath
+      })
+    }
+  }, [])
+
+  const handleInstallUpdate = useCallback(async (filePath: string): Promise<void> => {
+    const res = await window.crowbrain.installUpdate(filePath)
+    if (!res.ok) {
+      setUpdateProgress({
+        status: 'error',
+        percent: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        error: res.error ?? 'Failed to launch installer.'
+      })
+    }
+  }, [])
 
   const handleDeleteProject = async (projectId: string): Promise<void> => {
     try {
@@ -453,25 +500,71 @@ export function App(): ReactElement {
             <div className="flex items-center gap-2 min-w-0">
               <Download size={13} className="shrink-0" />
               <span className="truncate">
-                Update available: v{availableUpdate.latestVersion} (current v
-                {availableUpdate.currentVersion})
+                {updateProgress?.status === 'downloading'
+                  ? `Downloading v${availableUpdate.latestVersion} (${updateProgress.percent}%)`
+                  : updateProgress?.status === 'ready'
+                    ? `v${availableUpdate.latestVersion} is ready to install`
+                    : updateProgress?.status === 'error'
+                      ? `Update download failed: ${updateProgress.error ?? 'Unknown error'}`
+                      : `Update available: v${availableUpdate.latestVersion} (current v${availableUpdate.currentVersion})`}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {availableUpdate.releaseUrl && (
-                <a
-                  href={availableUpdate.releaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium"
+              {updateProgress?.status === 'ready' && updateProgress.filePath ? (
+                <button
+                  type="button"
+                  onClick={() => void handleInstallUpdate(updateProgress.filePath!)}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded font-medium cursor-pointer"
                   style={{
                     backgroundColor: 'var(--cb-accent)',
                     color: 'var(--cb-accent-text)'
                   }}
                 >
-                  <span>Download</span>
-                  <ExternalLink size={11} />
-                </a>
+                  <Download size={11} />
+                  <span>Install & Restart</span>
+                </button>
+              ) : updateProgress?.status === 'downloading' ? (
+                <div
+                  className="w-24 h-1.5 rounded overflow-hidden"
+                  style={{ backgroundColor: 'var(--cb-border)' }}
+                >
+                  <div
+                    className="h-full transition-all"
+                    style={{
+                      width: `${updateProgress.percent}%`,
+                      backgroundColor: 'var(--cb-accent)'
+                    }}
+                  />
+                </div>
+              ) : availableUpdate.downloadUrl ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadUpdate(availableUpdate)}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded font-medium cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--cb-accent)',
+                    color: 'var(--cb-accent-text)'
+                  }}
+                >
+                  <Download size={11} />
+                  <span>Download Update</span>
+                </button>
+              ) : (
+                availableUpdate.releaseUrl && (
+                  <a
+                    href={availableUpdate.releaseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium"
+                    style={{
+                      backgroundColor: 'var(--cb-accent)',
+                      color: 'var(--cb-accent-text)'
+                    }}
+                  >
+                    <span>Download</span>
+                    <ExternalLink size={11} />
+                  </a>
+                )
               )}
               <button
                 type="button"
@@ -526,9 +619,12 @@ export function App(): ReactElement {
               appVersion={appVersion}
               syncStatus={syncStatus}
               gitSyncStatus={gitSyncStatus}
+              updateProgress={updateProgress}
               onUpdateSettings={handleUpdateSettings}
               onSelectVaultDirectory={handleSelectVaultDirectory}
               onSelectGitSyncRoot={handleSelectGitSyncRoot}
+              onDownloadUpdate={handleDownloadUpdate}
+              onInstallUpdate={handleInstallUpdate}
             />
           )}
         </div>

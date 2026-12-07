@@ -25,7 +25,7 @@ import {
 import { CrowBrainMcpServer } from './mcp/McpServer'
 import { SyncManager } from './sync/SyncManager'
 import { GitSyncManager } from './sync/GitSyncManager'
-import { checkForUpdates } from './updater'
+import { checkForUpdates, downloadUpdateAsset } from './updater'
 
 const EXTRA_CHANNELS = {
   VAULT_SAVE_RULES: 'vault:save-rules',
@@ -646,6 +646,40 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.APP_CHECK_UPDATES, async () => {
     return checkForUpdates(app.getVersion())
+  })
+
+  ipcMain.handle(
+    IPC_CHANNELS.APP_DOWNLOAD_UPDATE,
+    async (_event, downloadUrl: string, assetName?: string) => {
+      try {
+        const updateDir = join(app.getPath('temp'), 'crowbrain-updates')
+        const result = await downloadUpdateAsset(downloadUrl, assetName, updateDir, (progress) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send(IPC_CHANNELS.APP_ON_UPDATE_PROGRESS, progress)
+          }
+        })
+        return { ok: true, filePath: result.filePath }
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to download update'
+        }
+      }
+    }
+  )
+
+  ipcMain.handle(IPC_CHANNELS.APP_INSTALL_UPDATE, async (_event, filePath: string) => {
+    if (!filePath || !existsSync(filePath)) {
+      return { ok: false, error: 'Downloaded installer file was not found.' }
+    }
+    const openError = await shell.openPath(filePath)
+    if (openError) {
+      return { ok: false, error: openError }
+    }
+    setTimeout(() => {
+      app.quit()
+    }, 400)
+    return { ok: true }
   })
 
   ipcMain.handle(IPC_CHANNELS.APP_GET_STATUS, () => {

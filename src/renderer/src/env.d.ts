@@ -30,6 +30,7 @@ import type {
   RulesData,
   SyncStatus,
   UpdateCheckResult,
+  UpdateDownloadProgress,
   VaultChangeEvent,
   VaultNote,
   WorkLogEntry
@@ -86,6 +87,11 @@ export interface CrowBrainAPI {
   onActivity(cb: (event: AgentActivityEvent) => void): () => void
   getVersion(): Promise<string>
   checkUpdates(): Promise<UpdateCheckResult>
+  downloadUpdate(
+    downloadUrl: string,
+    assetName?: string
+  ): Promise<{ ok: boolean; filePath?: string; error?: string }>
+  installUpdate(filePath: string): Promise<{ ok: boolean; error?: string }>
   getStatus(): Promise<{ mcpRunning: boolean; mcpPort: number; vaultPath: string }>
   getSyncStatus(): Promise<SyncStatus>
   connectGoogleDrive(clientId: string, clientSecret?: string): Promise<SyncStatus>
@@ -98,6 +104,7 @@ export interface CrowBrainAPI {
   onGitSyncStatus(cb: (status: GitSyncStatus) => void): () => void
   onVaultChange(cb: (event: VaultChangeEvent) => void): () => void
   onUpdateAvailable(cb: (result: UpdateCheckResult) => void): () => void
+  onUpdateProgress(cb: (progress: UpdateDownloadProgress) => void): () => void
 }
 
 declare global {
